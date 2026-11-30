@@ -58,7 +58,10 @@ export function ensureOnce(check, apply) {
 // WhatsApp wants the number with no 0 after the country code. Some lists store e.g. UK numbers as 4407... or Saudi as 96605...;
 // the phone app forgives that, WhatsApp Web says "not on WhatsApp". Strip that one 0 for the common country codes.
 export function waNumber(p) {
-  const d = String(p || '').replace(/\D/g, '');
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);                        // 00 international prefix: WhatsApp wants it without
+  if (/^05\d{8}$/.test(d)) d = '971' + d.slice(1);              // UAE mobile written locally, 050 123 4567
+  else if (/^5\d{8}$/.test(d)) d = '971' + d;                   // UAE mobile with the 0 dropped, 50 123 4567
   const m = /^(44|33|49|39|31|32|41|43|45|46|47|61|64|91|92|20|27|90|966|965|974|973|968|962|961|971)0(\d{6,})$/.exec(d);
   return m ? m[1] + m[2] : d;
 }
