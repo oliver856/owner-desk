@@ -51,6 +51,8 @@ const fmtDay = (v) => {
 const fmtWhen = (v) => { const d = dt(v); return d ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''; };
 const localInput = (v) => { const d = dt(v); if (!d) return ''; const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 16); };
 const followState = (v) => { const d = dt(v); if (!d) return ''; const end = dayStart(); end.setDate(end.getDate() + 1); return d < dayStart() ? 'late' : d < end ? 'due' : ''; };
+// On a phone the number dials straight away; on a laptop it goes to your phone like the Call on phone button
+const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 const waLink = (phone) => { let d = String(phone || '').replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '971' + d.slice(1); if (/^971[1-46-9]/.test(d)) return null;   // UAE landline: not on WhatsApp
   return d.length >= 8 ? 'https://wa.me/' + d : null; };
 // Property Finder's agent search, already searched for this name
@@ -213,6 +215,7 @@ export default function Recruit({ api, toast }) {
   const [facets, setFacets] = useState(NO_FACETS);
   const [more, setMore] = useState('');      // column (or 'list') currently loading more
   const [open, setOpen] = useState(null);     // candidate id
+  const [autoCall, setAutoCall] = useState(false);   // phone number clicked in the list: open them and send the call straight away
   const [adding, setAdding] = useState(false);
   const [showClosed, setShowClosed] = useState(false);
   const [dragOver, setDragOver] = useState('');
@@ -335,10 +338,15 @@ export default function Recruit({ api, toast }) {
       ) : (
         <div className="rc-tw">
           <table className="rc-t">
-            <thead><tr><th>Name</th><th>Brokerage</th><th>Area</th><th>Focus</th><th>Stage</th><th>Follow up</th><th>Last spoke</th><th>Latest note</th><th aria-label="Remove" /></tr></thead>
+            <thead><tr><th>Name</th><th>Phone</th><th>Brokerage</th><th>Area</th><th>Focus</th><th>Stage</th><th>Follow up</th><th>Last spoke</th><th>Latest note</th><th aria-label="Remove" /></tr></thead>
             <tbody>{d.rows.map((c) => (
               <tr key={c.id} onClick={() => setOpen(c.id)}>
                 <td><div className="rc-nm-cell"><span className={'rc-av' + (c.temp ? ' t-' + c.temp : '')}>{initials(c.name)}</span><b><NameTools name={c.name} /></b></div></td>
+                <td className="rc-ph-cell">{c.phone
+                  ? (touch
+                    ? <a className="rc-ph" href={'tel:' + c.phone.replace(/[^\d+]/g, '')} onClick={(e) => e.stopPropagation()}><i className="rc-phone-ico" />{c.phone}</a>
+                    : <button type="button" className="rc-ph" title="Send this call to your phone" onClick={(e) => { e.stopPropagation(); setAutoCall(true); setOpen(c.id); }}><i className="rc-phone-ico" />{c.phone}</button>)
+                  : <span className="faint">—</span>}</td>
                 <td>{c.brokerage || <span className="faint">—</span>}</td><td>{c.area || <span className="faint">—</span>}</td><td>{c.focus || <span className="faint">—</span>}</td>
                 <td><span className="rc-stage"><i style={{ background: STAGE_COLOR[c.stage] }} />{c.stage}</span></td>
                 <td className={'rc-fu ' + followState(c.follow_up_at)}>{fmtDay(c.follow_up_at) || <span className="faint">—</span>}</td>
@@ -354,7 +362,7 @@ export default function Recruit({ api, toast }) {
 
       {undo && <div className="rc-undo"><span>Removed <b>{undo.name}</b></span><button type="button" onClick={unremove}>Undo</button></div>}
       {adding && <AddCandidate api={api} lists={lists} onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); changed(); setOpen(id); }} />}
-      {open && <Candidate api={api} id={open} lists={lists} toast={toast} onClose={() => setOpen(null)} onChanged={changed} />}
+      {open && <Candidate api={api} id={open} lists={lists} toast={toast} autoCall={autoCall} onClose={() => { setOpen(null); setAutoCall(false); }} onChanged={changed} />}
     </main>
   );
 }
@@ -471,7 +479,7 @@ function AddCandidate({ api, lists, onClose, onSaved }) {
   );
 }
 
-function Candidate({ api, id, lists, toast, onClose, onChanged }) {
+function Candidate({ api, id, lists, toast, autoCall, onClose, onChanged }) {
   const [d, setD] = useState(null);
   const [edit, setEdit] = useState(null);
   const [result, setResult] = useState('');
@@ -490,6 +498,8 @@ function Candidate({ api, id, lists, toast, onClose, onChanged }) {
     try { const j = await api('/api/desk?action=rc&op=call', { method: 'POST', body: { id, which } }); setCalling({ status: 'sent', which, ...j }); }
     catch (e) { setCalling({ status: 'error', which, msg: e.message }); }
   };
+  const autoSent = useRef(false);
+  useEffect(() => { if (autoCall && !autoSent.current) { autoSent.current = true; sendCall('main'); } }, [autoCall]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (calling?.status !== 'sent') return undefined;
     const t = setInterval(() => {
@@ -696,6 +706,7 @@ const CSS = `
 .rc-t td{padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap} .rc-t tr{cursor:pointer} .rc-t tbody tr:hover{background:var(--hover)} .rc-t tbody tr:last-child td{border-bottom:0}
 .rc-nm-cell{display:flex;gap:10px;align-items:center} .rc-nm-cell .rc-av{width:26px;height:26px;font-size:10.5px}
 .rc-stage{display:inline-flex;gap:7px;align-items:center} .rc-stage i{width:7px;height:7px;border-radius:50%}
+.rc-ph-cell{width:1%} .rc-ph{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:4px 8px;margin:-4px -8px;border-radius:7px;font:inherit;color:var(--accent,#1f5c52);cursor:pointer;text-decoration:none;white-space:nowrap} .rc-ph:hover{background:var(--r-soft)} .rc-ph .rc-phone-ico{width:13px;height:13px}
 .rc-ln{max-width:320px;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .rc-shade{position:fixed;inset:0;z-index:80;background:rgba(14,20,18,.32);display:flex;justify-content:flex-end;animation:rcFade .15s ease-out}
 @keyframes rcFade{from{opacity:0}to{opacity:1}}
