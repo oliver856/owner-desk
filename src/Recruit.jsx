@@ -36,7 +36,7 @@ const BROKERAGES = ['Allsopp & Allsopp', 'Betterhomes', 'Driven Properties', 'En
   'Hamptons', 'Metropolitan', 'Provident', 'Sotheby\'s International Realty', 'Unique Properties', 'Coldwell Banker', 'Exclusive Links', 'Not in real estate'];
 const FOLLOWS = [['day', 'Tomorrow'], ['3days', 'In 3 days'], ['week', 'Next week'], ['month', 'In a month']];
 const DUE = [['today', 'Due today or late'], ['week', 'Due this week'], ['none', 'No follow-up set']];
-const NO_FILTERS = { q: '', stage: '', brokerage: '', area: '', focus: '', temp: '', source: '', due: '' };
+const NO_FILTERS = { q: '', stage: '', brokerage: '', area: '', focus: '', temp: '', source: '', due: '', rec: '' };
 
 const dt = (v) => (v ? new Date(v) : null);
 const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
@@ -300,8 +300,11 @@ export default function Recruit({ api, toast }) {
         <FilterPill label="Stage" value={f.stage} onChange={(v) => set('stage', v)} options={STAGES} />
         <FilterPill label="Source" value={f.source} onChange={(v) => set('source', v)} options={SOURCES} />
         <FilterPill label="Follow-up" value={f.due} onChange={(v) => set('due', v)} options={DUE} />
+        {facets.admin && facets.recruiters?.length > 0 && <FilterPill label="Recruiter" value={f.rec} onChange={(v) => set('rec', v)}
+          options={[['pool', 'Shared pool'], ...facets.recruiters.map((r) => [r.user_id, r.full_name])]} />}
         {anyFilter && <button className="rc-clear" onClick={() => setF(NO_FILTERS)}>Clear all</button>}
       </div>
+      {f.q && d.others?.length > 0 && <p className="rc-others">Also matches, with another recruiter: {d.others.map((o, i) => <span key={i}>{o.name} <em>with {String(o.recruiter || '').split(' ')[0]}</em></span>)}</p>}
 
       {d.total === 0 && !anyFilter ? (
         <div className="rc-empty-all">
@@ -338,7 +341,7 @@ export default function Recruit({ api, toast }) {
       ) : (
         <div className="rc-tw">
           <table className="rc-t">
-            <thead><tr><th>Name</th><th>Phone</th><th>Brokerage</th><th>Area</th><th>Focus</th><th>Stage</th><th>Follow up</th><th>Last spoke</th><th>Latest note</th><th aria-label="Remove" /></tr></thead>
+            <thead><tr><th>Name</th><th>Phone</th><th>Brokerage</th><th>Area</th><th>Focus</th><th>Stage</th><th>Follow up</th><th>Last spoke</th>{facets.admin && <th>Recruiter</th>}<th>Latest note</th><th aria-label="Remove" /></tr></thead>
             <tbody>{d.rows.map((c) => (
               <tr key={c.id} onClick={() => setOpen(c.id)}>
                 <td><div className="rc-nm-cell"><span className={'rc-av' + (c.temp ? ' t-' + c.temp : '')}>{initials(c.name)}</span><b><NameTools name={c.name} /></b></div></td>
@@ -351,6 +354,7 @@ export default function Recruit({ api, toast }) {
                 <td><span className="rc-stage"><i style={{ background: STAGE_COLOR[c.stage] }} />{c.stage}</span></td>
                 <td className={'rc-fu ' + followState(c.follow_up_at)}>{fmtDay(c.follow_up_at) || <span className="faint">—</span>}</td>
                 <td className="muted">{fmtDay(c.last_contact_at) || 'Never'}</td>
+                {facets.admin && <td className="muted">{c.recruiter ? c.recruiter.split(' ')[0] : 'Pool'}</td>}
                 <td className="rc-ln">{c.last_note || ''}</td>
                 <td className="rc-rm-cell"><button type="button" className="rc-rm" title="Remove from the pipeline" aria-label="Remove" onClick={(e) => { e.stopPropagation(); remove(c); }} /></td>
               </tr>))}</tbody>
@@ -510,6 +514,10 @@ function Candidate({ api, id, lists, toast, autoCall, onClose, onChanged }) {
     }, 2000);
     return () => clearInterval(t);
   }, [api, calling?.status, calling?.requestId]);
+  const assign = async (to) => {
+    try { await api('/api/desk?action=rc&op=assign', { method: 'POST', body: { id, to: to || null } }); await load(); onChanged(); }
+    catch (e) { toast(e.message); }
+  };
   const quick = async (body) => {
     try { await api('/api/desk?action=rc&op=log', { method: 'POST', body: { id, ...body } }); await load(); onChanged(); }
     catch (e) { toast(e.message); }
@@ -561,6 +569,12 @@ function Candidate({ api, id, lists, toast, autoCall, onClose, onChanged }) {
         <div className="rc-person-txt">
           <h2><NameTools name={c.name} big /></h2>
           <p>{focusBar || 'No details yet'}{c.source ? ` · ${c.source}` : ''}</p>
+          {lists.admin && lists.recruiters?.length > 0 && (
+            <label className="rc-owner"><span>Recruiter</span>
+              <select value={c.claimed_by || ''} onChange={(e) => assign(e.target.value)}>
+                <option value="">Shared pool</option>
+                {lists.recruiters.map((r) => <option key={r.user_id} value={r.user_id}>{r.full_name}</option>)}
+              </select></label>)}
         </div>
         <button className="rc-btn sm" onClick={() => setEdit({ ...blank, ...Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x ?? ''])), interview_at: localInput(c.interview_at) })}>Edit</button>
         <button className="rc-close" onClick={onClose} aria-label="Close" />
@@ -714,6 +728,8 @@ const CSS = `
 .rc-sheet.wide{width:min(640px,100vw)}
 @keyframes rcSlide{from{transform:translateX(30px);opacity:.6}to{transform:none;opacity:1}}
 .rc-sh-head{display:flex;align-items:center;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line)} .rc-sh-head h2{margin:0;font-size:18px;flex:1;letter-spacing:-.01em}
+.rc-owner{display:inline-flex;align-items:center;gap:8px;margin-top:6px;font-size:12.5px;color:var(--muted)} .rc-owner select{font:inherit;font-size:12.5px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.rc-others{margin:-4px 0 12px;font-size:13px;color:var(--muted)} .rc-others span{margin-left:10px;color:var(--ink)} .rc-others em{font-style:normal;color:var(--muted)}
 .rc-person-txt{flex:1;min-width:0} .rc-person-txt p{margin:2px 0 0;color:var(--muted);font-size:13px}
 .rc-close{width:32px;height:32px;border-radius:8px;border:0;background:none;position:relative;cursor:pointer;flex:none} .rc-close:hover{background:var(--hover)}
 .rc-close::before,.rc-close::after{content:'';position:absolute;left:15px;top:9px;width:2px;height:14px;background:var(--muted);border-radius:1px} .rc-close::before{transform:rotate(45deg)} .rc-close::after{transform:rotate(-45deg)}
