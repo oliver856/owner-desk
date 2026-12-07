@@ -14,7 +14,7 @@
 import { sql, route, query, body } from './_lib/core.js';
 import { scopeFor } from './_lib/ops-access.js';
 import * as pages from './_lib/ops-pages.js';
-import { dealsPage, dealsWrite, dealsVersion } from './_lib/ops-deals.js';
+import { dealsPage, dealsCompare, dealsWrite, dealsVersion } from './_lib/ops-deals.js';
 import { ask, askPage, report } from './_lib/ask.js';
 import { scorecard, setPlan } from './_lib/scorecard.js';
 import { meetingPage, meetingWrite, reportText } from './_lib/meeting.js';
@@ -80,7 +80,10 @@ export default route(async (req, res, staff) => {
   if (action === 'report') { const r = await reportText(sc, q.get('id')); return r ? res.json(r) : res.status(404).json({ error: 'That report is no longer there.' }); }
   if (action === 'deals') {   // always fresh: this is the page deals are entered on
     if (!sc.all) return res.status(403).json({ error: 'Not allowed.' });
-    return res.json(await dealsPage(monthOf(q)));
+    const m = monthOf(q), vs = /^\d{4}-\d{2}$/.test(q.get('vs') || '') ? q.get('vs') + '-01' : null;
+    const page = await dealsPage(m);
+    if (vs && vs !== m) page.compare = await dealsCompare(m, vs);
+    return res.json(page);
   }
   // Pages that show deal figures are remembered only until the next change to a deal
   const key = (...p) => [action, sc.team || '*', ...p].join('|');
