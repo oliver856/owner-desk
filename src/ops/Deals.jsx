@@ -20,25 +20,48 @@ function BrokerSelect({ people, value, onChange, none, skip }) {
 
 export default function Deals({ api }) {
   const [month, setMonth] = useState('');
-  const { d, err, reload } = useOps(api, 'deals', { month });
+  const [vs, setVs] = useState('');   // month to compare against ('' = no comparison)
+  const { d, err, reload } = useOps(api, 'deals', { month, vs });
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [logErr, setLogErr] = useState('');
   const names = useMemo(() => Object.fromEntries((d?.people || []).map((p) => [p.email, p.name])), [d]);
   if (!d) return <Wait err={err} />;
   const t = d.totals, untagged = t.deals - t.sales - t.rentals;
+  const c = d.compare, ct = c?.totals, cName = c ? monthName(c.month) : '';
+  // "vs AED 25,000 in November 2026, up 22%"
+  const vsLine = (now, then, fmt) => {
+    if (!c) return undefined;
+    const diff = then ? Math.round(((now - then) / then) * 100) : null;
+    return `vs ${fmt(then)} in ${cName}` + (diff == null ? '' : diff === 0 ? ', the same' : `, ${diff > 0 ? 'up' : 'down'} ${Math.abs(diff)}%`);
+  };
+  const avg = (x) => (x.deals ? (x.billed - (x.servicesBilled || 0)) / x.deals : 0);
   const post = (body) => api('/api/ops', { method: 'POST', body });
   const putBack = (id) => { setBusy(true); setLogErr(''); post({ action: 'deal-restore', id }).then(reload).catch((e) => setLogErr(e.message)).finally(() => setBusy(false)); };
   return (
     <>
       <Bar note="Commission due to the company, excluding VAT, by close date">
         <Pick label="Month" value={monthKey(d.month)} onChange={setMonth} options={d.months.map((m) => [monthKey(m), monthName(m)])} />
+        <Pick label="Compare with" all="No comparison" value={c ? monthKey(c.month) : ''} onChange={setVs}
+          options={d.months.filter((m) => monthKey(m) !== monthKey(d.month)).map((m) => [monthKey(m), monthName(m)])} />
       </Bar>
       <Stats items={[
-        { label: monthName(d.month) + ' billed', value: aed(t.billed) },
-        { label: 'Deals', value: n0(t.deals), sub: `${n0(t.sales)} sales, ${n0(t.rentals)} rentals${untagged > 0 ? `, ${n0(untagged)} not tagged` : ''}${t.services ? ` · plus ${n0(t.services)} additional service${t.services === 1 ? '' : 's'}, ${aed(t.servicesBilled)}` : ''}` },
-        { label: 'Average per deal', value: aed(t.deals ? (t.billed - (t.servicesBilled || 0)) / t.deals : 0), sub: t.services ? 'Sales and rentals only' : undefined },
+        { label: monthName(d.month) + ' billed', value: aed(t.billed), sub: vsLine(t.billed, ct?.billed, aed) },
+        { label: 'Deals', value: n0(t.deals), sub: c ? `${n0(t.sales)} sales, ${n0(t.rentals)} rentals · ${vsLine(t.deals, ct.deals, n0)} (${n0(ct.sales)} sales, ${n0(ct.rentals)} rentals)`
+          : `${n0(t.sales)} sales, ${n0(t.rentals)} rentals${untagged > 0 ? `, ${n0(untagged)} not tagged` : ''}${t.services ? ` · plus ${n0(t.services)} additional service${t.services === 1 ? '' : 's'}, ${aed(t.servicesBilled)}` : ''}` },
+        { label: 'Average per deal', value: aed(avg(t)), sub: c ? vsLine(avg(t), avg(ct), aed) : t.services ? 'Sales and rentals only' : undefined },
       ]} />
+      {c ? (
+        <Section title={`By broker: ${monthName(d.month)} against ${cName}`} aside="Billed and deals, highest this month first">
+          <Table rowKey={(r) => r.email} rows={c.brokers} empty="No deals in either month." sort={{ key: 'billed', dir: 'desc' }} cols={[
+            { key: 'name', label: 'Broker' },
+            { key: 'billed', label: monthName(d.month), num: true, strong: true, render: (r) => aed(r.billed) },
+            { key: 'billedVs', label: cName, num: true, render: (r) => aed(r.billedVs) },
+            { key: 'diff', label: 'Difference', num: true, value: (r) => r.billed - r.billedVs,
+              render: (r) => { const x = r.billed - r.billedVs; return x === 0 ? <span className="muted">Same</span> : `${x > 0 ? '+' : '−'}${aed(Math.abs(x))}`; } },
+            { key: 'deals', label: 'Deals', num: true, render: (r) => `${n0(r.deals)} vs ${n0(r.dealsVs)}` },
+          ]} />
+        </Section>) : null}
       <Section title="Add a deal">
         <AddDeal people={d.people} today={String(d.today).slice(0, 10)} post={post} onSaved={(date) => { if (monthKey(date) !== monthKey(d.month)) setMonth(monthKey(date)); reload(); }} />
       </Section>
