@@ -30,6 +30,26 @@ export const dealsPage = (month) => one(sql`
         from ops.deal_log l order by l.id desc limit 30) x)
   ) as j`);
 
+// Comparison month for the Deals page: its totals, and each broker's billing and deal count in both months
+export const dealsCompare = (month, vs) => one(sql`
+  with m as (select ${month}::date as mo, ${vs}::date as vs)
+  select json_build_object(
+    'month', (select vs from m),
+    'totals', (select json_build_object('billed', coalesce(sum(amount), 0), 'deals', count(*) filter (where counts_as_deal),
+                 'sales', count(*) filter (where counts_as_deal and deal_type = 'sale'), 'rentals', count(*) filter (where counts_as_deal and deal_type = 'rent'),
+                 'servicesBilled', coalesce(sum(amount) filter (where deal_type = 'service'), 0))
+               from ops.deals, m where deleted_at is null and month = m.vs),
+    'brokers', (select coalesce(json_agg(x order by x.billed desc, x.name), '[]') from (
+        select d.email, coalesce(p.full_name, d.email) as name,
+               coalesce(sum(d.amount) filter (where d.month = m.mo), 0) as billed,
+               coalesce(sum(d.amount) filter (where d.month = m.vs), 0) as "billedVs",
+               count(*) filter (where d.month = m.mo and d.counts_as_deal)::int as deals,
+               count(*) filter (where d.month = m.vs and d.counts_as_deal)::int as "dealsVs"
+        from ops.deals d left join ops.people p on p.email = d.email, m
+        where d.deleted_at is null and d.month in (m.mo, m.vs)
+        group by d.email, p.full_name) x)
+  ) as j`);
+
 // Bumps on every change to a deal, so pages that show deal figures never serve a remembered answer from before it
 export const dealsVersion = async () => (await sql`select coalesce(max(id), 0)::int as v from ops.deal_log`)[0].v;
 
