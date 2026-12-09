@@ -3677,9 +3677,18 @@ function PhoneScreen() {
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
   const fails = useRef(0);
-  const load = useCallback(() => api('/api/phone?action=pending')
-    .then((j) => { fails.current = 0; setErr(''); setSt(j); })
-    .catch((e) => { if (++fails.current >= 2) setErr(e.message || 'Can\'t reach the Owner Desk. Check your connection.'); }), []);
+  // One check at a time, and only the newest answer counts. When the Desk was slow, checks overlapped and an
+  // older answer could land after a newer one, putting a call that was already dialled back on screen.
+  const seq = useRef(0), busy = useRef(false);
+  const load = useCallback((force) => {
+    if (busy.current && !force) return Promise.resolve();
+    busy.current = true;
+    const mine = ++seq.current;
+    return api('/api/phone?action=pending')
+      .then((j) => { if (mine !== seq.current) return; fails.current = 0; setErr(''); setSt(j); })
+      .catch((e) => { if (mine === seq.current && ++fails.current >= 2) setErr(e.message || 'Can\'t reach the Owner Desk. Check your connection.'); })
+      .finally(() => { if (mine === seq.current) busy.current = false; });
+  }, []);
 
   useEffect(() => {
     // Checks every 3 seconds only while this screen is open and on show; nothing runs in the background.
@@ -3693,11 +3702,12 @@ function PhoneScreen() {
   async function dial(id, rc) {
     setErr('');
     try {
+      seq.current++;   // any check already on its way is now out of date
       const j = await api('/api/phone?action=dial', { method: 'POST', body: { id, rc: !!rc } });
       setSt((s) => ({ ...s, pending: null, rcPending: null }));
       window.location.href = 'tel:' + j.tel;
-      setTimeout(load, 1500);
-    } catch (e) { setErr(e.message); load(); }
+      setTimeout(() => load(true), 1500);
+    } catch (e) { setErr(e.message); load(true); }
   }
 
   const { name, pending, awaiting, followup, rcPending } = st;
