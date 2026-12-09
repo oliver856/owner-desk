@@ -8,6 +8,28 @@ const today = () => sql`(now() at time zone 'Asia/Dubai')::date`;
 const NOTE_HOT = 'unit available, send whatsapp|in discussion|replied|follow up|send report|wants to sell|wants to rent|wants to buy|wants valuation|listing opportunity|call back';
 const NOTE_COLD = 'called, no reply|called, unreachable|called, line busy|phone off|other|end user|rented|sold|agent|cold|no answer|not interested|wrong number|do not call';
 
+// Owners another broker is holding right now: calling them in the last few minutes, or called recently enough
+// that the hold (set in desk.settings 'call_holds') hasn't run out. Matches desk.owner_hold() exactly.
+export function heldOwners(me) {
+  return sql`
+    with cfg as (select coalesce((v->>'in_progress_minutes')::int, 15) as lockm, coalesce((v->>'no_answer_days')::int, 2) as na,
+                        coalesce((v->>'spoke_days')::int, 30) as sp, coalesce((v->>'hot_days')::int, 60) as hot
+                 from (select coalesce((select value from desk.settings where key = 'call_holds'), '{}'::jsonb) as v) s)
+    select cr.owner_id from desk.call_requests cr, cfg
+    where cr.user_id <> ${me} and cr.created_at > now() - interval '1 day'
+      and ((cr.used_at is null and cr.expires_at > now()) or cr.used_at > now() - make_interval(mins => cfg.lockm))
+      and coalesce(cr.used_at, cr.created_at) + make_interval(mins => cfg.lockm) > now()
+    union
+    select c.owner_id from desk.calls c, cfg
+    where c.user_id <> ${me} and c.called_at > now() - interval '180 days'
+      and c.called_at + make_interval(days => case
+            when c.outcome in ('Call back', 'Wants valuation', 'Listing opportunity', 'Wants to sell') then cfg.hot
+            when c.outcome is null and c.note ~* '^(unit available|in discussion|replied|follow up|wants to|send report)' then cfg.hot
+            when c.outcome is null and c.note ~* '^(end user|sold|agent)' then cfg.sp
+            when c.outcome is null or c.outcome = 'No answer' then cfg.na
+            else cfg.sp end) > now()`;
+}
+
 export const TABS = ['all', 'exp90', 'up', 'port', 'mort', 'never', 'callbacks', 'reports', 'monthly'];
 
 // Callbacks: units whose latest call this week (Monday 00:00 Dubai onwards) got no answer.
@@ -128,11 +150,9 @@ export function whereSql(q, areas, me, locked = [], broker = false) {
   if (one('ncall')) w.push(sql`last_called is null`);
   // Hide owners another broker is holding (called recently, or calling right now)
   // Only owners other brokers have touched recently are checked, so this stays fast on big lists.
-  if ((one('free') || broker) && me) w.push(sql`(owner_id is null or owner_id not in (
-      select x.owner_id from (
-        select owner_id from desk.calls where user_id <> ${me} and called_at > now() - interval '180 days'
-        union select owner_id from desk.call_requests where user_id <> ${me} and created_at > now() - interval '1 day') x
-      where exists (select 1 from desk.owner_hold(x.owner_id, ${me}))))`);
+  // Same rule as desk.owner_hold(), worked out for every owner in one pass instead of one lookup per owner
+  // (that per-owner lookup ran thousands of times on each list load and got slower with every call made)
+  if ((one('free') || broker) && me) w.push(sql`(owner_id is null or owner_id not in (${heldOwners(me)}))`);
   if (one('called')) w.push(sql`last_called is not null`);
   if (many('oc').length) w.push(sql`last_outcome = any(${many('oc')})`);
   // Notes column: green (positive) or red (negative), judged by the latest note on the unit, same as the colour shown
