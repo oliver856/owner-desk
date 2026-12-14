@@ -17,11 +17,13 @@ export function heldOwners(me) {
                  from (select coalesce((select value from desk.settings where key = 'call_holds'), '{}'::jsonb) as v) s)
     select cr.owner_id from desk.call_requests cr, cfg
     where cr.user_id <> ${me} and cr.created_at > now() - interval '1 day'
+      and cr.user_id in (select user_id from desk.staff where active)   -- people who've left hold nobody
       and ((cr.used_at is null and cr.expires_at > now()) or cr.used_at > now() - make_interval(mins => cfg.lockm))
       and coalesce(cr.used_at, cr.created_at) + make_interval(mins => cfg.lockm) > now()
     union
     select c.owner_id from desk.calls c, cfg
     where c.user_id <> ${me} and c.called_at > now() - interval '180 days'
+      and c.user_id in (select user_id from desk.staff where active)
       and c.called_at + make_interval(days => case
             when c.outcome in ('Call back', 'Wants valuation', 'Listing opportunity', 'Wants to sell') then cfg.hot
             when c.outcome is null and c.note ~* '^(unit available|in discussion|replied|follow up|wants to|send report)' then cfg.hot
