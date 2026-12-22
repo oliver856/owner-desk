@@ -57,8 +57,11 @@ function fill(t, x, me) {
     : st ? `villa ${st[2]} on Street ${st[1]} in ${titleCase(x.subcommunity)}`
     : x.unit_type === 'Villa' ? `villa ${x.unit_no} in ${titleCase(x.subcommunity)}` : `apartment ${x.unit_no} in ${titleCase(x.building)}`;
   const first = x.is_company ? '' : titleCase(String(x.owner_name || '').split(/\s+/)[0]);
+  // A broker's private area ("Roozan's Own") is a filing name, never said to an owner: the place name is left out
+  const area = /'s own$/i.test(String(x.area || '').trim()) ? '' : String(x.area || '');
+  if (!area) t = t.split(', {area}').join('');
   return t.split('{first}').join(first).split('{me}').join(String(me || '').split(/\s+/)[0])
-    .split('{property}').join(property).split('{area}').join(x.area || '')
+    .split('{property}').join(property).split('{area}').join(area)
     .replace(/Hi ,/g, 'Hi,').replace(/Hi\s+\n/g, 'Hi,\n').trim();
 }
 
