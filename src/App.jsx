@@ -3476,7 +3476,10 @@ function Activity() {
 // ── Phone screen (/phone) ───────────────────────────────────────────────────
 // A person's own messages (My messages) replace the standard ones: 'noanswer' for no answer / unreachable, 'spoke' for everything else
 const isNoAnswer = (f) => f.outcome === 'No answer' || /^(called, (no reply|unreachable|line busy)|phone off)/i.test(String(f.note || ''));
+// A broker's private area ("Roozan's Own") is a filing name, never said to an owner: the place name is left out
+const sayArea = (a) => (/'s own$/i.test(String(a || '').trim()) ? '' : String(a || ''));
 function fillTemplate(t, v) {
+  t = t.split(', {area}').join(v.area ? ', {area}' : '');
   return t.split('{first}').join(v.first).split('{me}').join(v.me).split('{property}').join(v.property).split('{area}').join(v.area)
     .replace(/Hi ,/g, 'Hi,').replace(/Hi\s+\n/g, 'Hi,\n');
 }
@@ -3487,7 +3490,7 @@ function whatsappText(f, me) {
   const place = f.area === 'Commercial' ? `unit ${f.unit_no} in ${titleCase(f.building || f.subcommunity)}`
     : st ? `villa ${st[2]} on Street ${st[1]} in ${titleCase(f.subcommunity)}`
     : f.unit_type === 'Villa' ? `villa ${f.unit_no} in ${titleCase(f.subcommunity)}` : `apartment ${f.unit_no} in ${titleCase(f.building)}`;
-  const v = { first, me: String(me || '').split(/\s+/)[0], property: place, area: f.area || '' };
+  const v = { first, me: String(me || '').split(/\s+/)[0], property: place, area: sayArea(f.area) };
   const n = String(f.note || '').toLowerCase();
   const byNote = Object.keys(WHATSAPP_BY_NOTE).sort((a, b) => b.length - a.length).find((k) => n.startsWith(k.toLowerCase()));
   const key = byNote || (WHATSAPP[f.outcome] ? f.outcome : 'default');
