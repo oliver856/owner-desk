@@ -356,7 +356,7 @@ body.col-resizing{cursor:col-resize;user-select:none}
 .qnotes .chip{font-size:12px;text-align:left}
 @media (max-width:520px){.qnotes{grid-template-columns:1fr}}
 .qnotes + textarea{margin-top:8px}
-.kline{margin:4px 0 0;font-size:13px} .kline.sent{color:var(--hot)} .kline.existing{color:var(--muted)} .kline.error,.kline.off{color:var(--cold)} .kline.small{display:block;font-size:11.5px;margin-top:2px}
+.kline{margin:4px 0 0;font-size:13px} .kline.sent{color:var(--hot)} .kline.existing{color:var(--muted)} .kline.error,.kline.off{color:var(--cold)} .kline.small{display:block;font-size:11.5px;margin-top:2px} .kbtn{font-size:12px;padding:2px 8px}
 .box.rocket{width:min(560px,100%)} .rk-h{display:flex;justify-content:space-between;align-items:center} .rk-h h3{margin:0} .rk-h .x{border:none;background:none;font-size:22px;cursor:pointer;color:var(--muted)}
 .rk-f{display:flex;flex-direction:column;gap:5px;margin-top:12px;font-size:12px;color:var(--muted)} .rk-f span{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:13px}
 .rk-f input{width:72px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)} .rk-f textarea{min-height:110px;font:inherit;font-size:13.5px;color:var(--ink);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
@@ -2084,6 +2084,25 @@ function HoldChip({ h, long }) {
 
 // Click a hidden number to copy it (e.g. to paste into WhatsApp). The number never shows on screen.
 // The server checks it's allowed, logs it and counts it against a daily limit.
+// "Send to Kendal" on the contact: sends this owner to Kendal as a lead, assigned to you, at any time (not only from a call)
+function KendalSend({ unitId, owner, sent, onSent }) {
+  const [st, setSt] = useState(null); // null | 'busy' | { status, detail }
+  if (sent && !st) return <span className={'kline small ' + (sent.status === 'error' ? 'error' : 'sent')} title={sent.detail}>
+    {sent.status === 'error' ? 'Kendal: not sent' : 'Sent to Kendal'} by {sent.full_name}, {fdt(sent.at)}</span>;
+  const send = async (e) => {
+    e.stopPropagation();
+    if (st === 'busy') return;
+    setSt('busy');
+    try {
+      const j = await api('/api/desk?action=kendalSend', { method: 'POST', body: { unitId, ownerId: owner.id } });
+      setSt(j);
+      if (j.status === 'sent') onSent({ owner_id: owner.id, status: j.status, detail: j.detail, at: new Date().toISOString(), full_name: 'You' });
+    } catch (err) { setSt({ status: 'error', detail: err.message }); }
+  };
+  if (st && st !== 'busy') return <span className={'kline small ' + st.status}>{st.status === 'off' ? 'Kendal link isn\'t switched on yet' : st.detail}</span>;
+  return <button className="btn ghost kbtn" disabled={st === 'busy'} onClick={send}>{st === 'busy' ? 'Sending…' : 'Send to Kendal'}</button>;
+}
+
 function CopyNumber({ unitId, owner }) {
   const [st, setSt] = useState(null); // null | 'busy' | 'ok' | error text
   const timer = useRef(null);
@@ -2198,6 +2217,9 @@ function UnitPanel({ id, onClose, onOpen, onCaps, canOverride }) {
                       {o.role === 'owner' && <> · {o.dup ? <span className="faint">same number as above</span> : o.masked && !o.dnc ? <CopyNumber unitId={u.id} owner={o} /> : <span className="ph">{o.masked ?? 'no mobile'}</span>}</>}{o.dnc ? ' · asked not to be called' : ''}</span>
                     {o.role === 'owner' && o.units > 1 && <span className="sub">Also owns {d.others.filter((x) => x.owner_id === o.id).map((x) => (
                       <button key={x.id} className="link" style={{ marginRight: 8 }} onClick={() => onOpen(x.id)}>{x.unit_type === 'Villa' ? x.subcommunity : x.building} {x.unit_no}</button>))}</span>}
+                    {o.role === 'owner' && o.has_phone && !o.dnc && !o.dup && (!o.hold || canOverride) && !d.isLead && <div style={{ marginTop: 4 }}>
+                      <KendalSend unitId={u.id} owner={o} sent={(d.kendalSends || []).find((k) => k.owner_id === o.id && k.status !== 'error')}
+                        onSent={(k) => setD((x) => ({ ...x, kendalSends: [k, ...(x.kendalSends || [])] }))} /></div>}
                   </div>
                   <div>{o.role === 'owner' && o.has_phone && !o.dnc && !o.dup && (o.hold
                     ? <span className="heldcell"><HoldChip h={o.hold} long />{canOverride && <button className="btn ghost" onClick={() => setCalling({ ...o, force: true })}>Call anyway</button>}</span>
