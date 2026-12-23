@@ -10,7 +10,7 @@ import { whereSql, tabSql, sortSql, TABS } from './_lib/filters.js';
 import { pushToUser } from './_lib/push.js';
 import { ensureHolds, holdFor } from './_lib/holds.js';
 import { ensureReports, setReportOptin } from './_lib/reports.js';
-import { ensureKendal } from './_lib/kendal.js';
+import { ensureKendal, ensureKendalSends, pushContactToKendal } from './_lib/kendal.js';
 import { ensureLeads, leadAllowed, LEAD_RETRY } from './_lib/leads.js';
 import { ensureFollowups } from './_lib/followups.js';
 import { REASONS } from './_lib/reasons.js';
@@ -418,7 +418,10 @@ const actions = {
     ]);
     await ensureReports();
     const [report] = await sql`select r.created_at as at, st.full_name as by from desk.report_optins r join desk.staff st on st.user_id = r.user_id where r.unit_id = ${id}`;
-    res.json({ unit: u, owners, others, calls, notes, report: report || null, caps: await caps(s.user_id) });
+    const kendalSends = await ensureKendalSends().then(() => sql`select k.owner_id, k.status, k.detail, k.at, st.full_name
+          from desk.kendal_sends k join desk.staff st on st.user_id = k.user_id
+          where k.unit_id = ${id} order by k.at desc limit 50`).catch(() => []);
+    res.json({ unit: u, owners, others, calls, notes, kendalSends, isLead: !!s.leadArea && Number(u.area_id) === s.leadArea, report: report || null, caps: await caps(s.user_id) });
   },
 
   // Monthly market report: sign the unit up, or take it off the list
@@ -458,6 +461,30 @@ const actions = {
     }
     await audit(s.user_id, 'number_copied', { unitId, detail: { owner_id: ownerId }, ip });
     res.json({ phone: '+' + String(x.phone).replace(/\D/g, ''), copies: c.copies + 1 });
+  },
+
+  // "Send to Kendal" on the contact: the same checks as copying the number (in your areas, has a mobile, not do-not-call, not held by someone else)
+  async kendalSend(req, res, s, ip) {
+    if (req.method !== 'POST') return res.status(405).end();
+    if (s.leadArea) await ensureLeads();
+    const unitId = Number(body(req).unitId), ownerId = Number(body(req).ownerId);
+    if (!Number.isInteger(unitId) || !Number.isInteger(ownerId)) return res.status(400).json({ error: 'Bad request' });
+    const [x] = await sql`
+      select b.area_id from desk.units u join desk.buildings b on b.id = u.building_id
+      join desk.unit_owners uo on uo.unit_id = u.id and uo.owner_id = ${ownerId} and uo.role = 'owner'
+      join desk.owner_phones ph on ph.owner_id = uo.owner_id
+      where u.id = ${unitId} and b.area_id = any(${s.areas}) and ${notLocked(s, sql`b.id`)} and ${leadCheck(s)}`;
+    if (!x) return res.status(403).json({ error: 'This owner isn\'t in your areas or has no mobile.' });
+    if (s.leadArea && Number(x.area_id) === s.leadArea) return res.status(400).json({ error: 'Lead pool contacts already come from Kendal.' });
+    const [dnc] = await sql`select 1 from desk.do_not_call where owner_id = ${ownerId}`;
+    if (dnc) return res.status(403).json({ error: 'This owner asked not to be contacted.' });
+    const co = await sql`select owner_id from desk.unit_owners where unit_id = ${unitId} and role = 'owner'`;
+    let hold = null;
+    for (const o of co) { hold = await holdFor(o.owner_id, s.user_id); if (hold) break; }
+    if (hold && s.role === 'broker') return res.status(409).json({ error: `${hold.by_name} is working this owner (${hold.why}).` });
+    const k = await pushContactToKendal(ownerId, unitId, s.user_id).catch((e) => ({ status: 'error', detail: String(e.message || e) }));
+    if (k.status !== 'off' && !k.already) await audit(s.user_id, 'kendal_push', { unitId, detail: { owner_id: ownerId, status: k.status, detail: k.detail, from: 'contact' }, ip });
+    res.json(k);
   },
 
   async call(req, res, s, ip) {
